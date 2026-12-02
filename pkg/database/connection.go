@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/go-pg/pg/v10"
@@ -90,11 +91,17 @@ func (d dbLogger) AfterQuery(c context.Context, q *pg.QueryEvent) error {
 // Connect is used to connect to the database
 // and turn on logging if desired
 func Connect() {
+	network, addr := "tcp", config.PostgresHost()+":"+config.PostgresPort()
+	if strings.HasPrefix(config.PostgresHost(), "/") {
+		network, addr = "unix", config.PostgresHost()+"/.s.PGSQL."+config.PostgresPort()
+	}
+
 	DBCon = pg.Connect(&pg.Options{
+		Network:     network,
 		User:        config.PostgresUser(),
 		Password:    config.PostgresPass(),
 		Database:    config.PostgresDb(),
-		Addr:        config.PostgresHost() + ":" + config.PostgresPort(),
+		Addr:        addr,
 		DialTimeout: 10 * time.Second,
 	})
 
