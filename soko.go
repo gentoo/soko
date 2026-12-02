@@ -108,27 +108,29 @@ func updateOutdated() {
 // initialize the loggers depending on whether
 // config.debug is set to true
 func initLoggers() {
-	errorHandler, err := os.OpenFile(config.LogFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		log.Println("failed to open error log file", config.LogFile(), "error:", err)
-		errorHandler = os.Stderr
-	}
-
 	var handler slog.Handler
+	stdoutHandler := tint.NewTextHandler(os.Stdout, &tint.Options{
+		Level:      slog.LevelInfo,
+		AddSource:  true,
+		TimeFormat: time.DateTime,
+		NoColor:    true,
+	})
 	if config.Debug() {
 		handler = tint.NewTextHandler(os.Stdout, &tint.Options{
 			Level:      slog.LevelDebug,
 			AddSource:  true,
 			TimeFormat: time.DateTime,
 		})
+	} else if config.LogFile() == "-" {
+		handler = stdoutHandler
 	} else {
+		errorHandler, err := os.OpenFile(config.LogFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			log.Println("failed to open error log file", config.LogFile(), "error:", err)
+			errorHandler = os.Stderr
+		}
 		handler = slog.NewMultiHandler(
-			tint.NewTextHandler(os.Stdout, &tint.Options{
-				Level:      slog.LevelInfo,
-				AddSource:  true,
-				TimeFormat: time.DateTime,
-				NoColor:    true,
-			}),
+			stdoutHandler,
 			tint.NewTextHandler(errorHandler, &tint.Options{
 				Level:      slog.LevelError,
 				AddSource:  true,
