@@ -7,7 +7,7 @@ require (
 	github.com/go-pg/pg/v10 v10.15.1
 	github.com/gorilla/feeds v1.2.0
 	github.com/lmittmann/tint v1.2.1
-	github.com/ulikunitz/xz v0.5.17
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/text v0.44.0
 	golang.org/x/time v0.16.0
 )
