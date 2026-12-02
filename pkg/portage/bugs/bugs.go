@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"soko/pkg/config"
 	"soko/pkg/database"
 	"soko/pkg/models"
@@ -78,19 +79,29 @@ func UpdateBugs() {
 	updateStatus()
 }
 
-func fetchBugs(changedSince *time.Time, bugStatus []string) (bugs []restAPIBug, err error) {
+var (
+	wantedProducts = []string{"Gentoo Linux", "Gentoo Security"}
+	openStatuses   = []string{"UNCONFIRMED", "CONFIRMED", "IN_PROGRESS"}
+)
+
+func (b *restAPIBug) isWanted() bool {
+	return slices.Contains(wantedProducts, b.Product) && slices.Contains(openStatuses, b.Status)
+}
+
+func fetchBugs(changedSince *time.Time) (bugs []restAPIBug, err error) {
 	const limit = 5000
 
 	params := url.Values{
 		"include_fields": []string{"id,product,status,summary,component,assigned_to,cf_stabilisation_atoms"},
-		"bug_status":     bugStatus,
 		"order":          []string{"changeddate DESC"},
-		"product":        []string{"Gentoo Linux", "Gentoo Security"},
 		"limit":          []string{strconv.Itoa(limit)},
 	}
 
 	if changedSince != nil {
 		params.Set("chfieldfrom", changedSince.Format("2006-01-02"))
+	} else {
+		params["bug_status"] = openStatuses
+		params["product"] = wantedProducts
 	}
 
 	for offset := 0; ; offset += limit {
@@ -128,11 +139,9 @@ func fetchBugs(changedSince *time.Time, bugStatus []string) (bugs []restAPIBug, 
 
 func importAllOpenBugs() {
 	slog.Info("Importing all open bugs")
-	bugs, err := fetchBugs(nil, []string{"UNCONFIRMED", "CONFIRMED", "IN_PROGRESS"})
+	bugs, err := fetchBugs(nil)
 	if err != nil {
-		slog.Error("Failed to fetch bugs",
-			slog.String("status", "UNCONFIRMED, CONFIRMED, IN_PROGRESS"),
-			slog.Any("err", err))
+		slog.Error("Failed to fetch bugs", slog.Any("err", err))
 		return
 	}
 
@@ -145,10 +154,9 @@ func importAllOpenBugs() {
 
 func updateChangedBugs(changedSince time.Time) {
 	slog.Info("Updating changed bugs", slog.Time("changed_since", changedSince))
-	bugs, err := fetchBugs(&changedSince, []string{"UNCONFIRMED", "CONFIRMED", "IN_PROGRESS", "RESOLVED"})
+	bugs, err := fetchBugs(&changedSince)
 	if err != nil {
 		slog.Error("Failed to fetch bugs",
-			slog.String("status", "UNCONFIRMED, CONFIRMED, IN_PROGRESS, RESOLVED"),
 			slog.Time("changed_since", changedSince),
 			slog.Any("err", err))
 		return
@@ -157,15 +165,15 @@ func updateChangedBugs(changedSince time.Time) {
 }
 
 func processApiBugs(bugs []restAPIBug) {
-	var resolvedBugs []string
+	var removedBugs []string
 	var dbBugs []*models.Bug
 	var verBugs []*models.VersionToBug
 	var pkgsBugs []*models.PackageToBug
 	processedBugs := make(map[int]struct{}, len(bugs))
 
 	for _, bug := range bugs {
-		if bug.Status == "RESOLVED" {
-			resolvedBugs = append(resolvedBugs, bug.BugId())
+		if !bug.isWanted() {
+			removedBugs = append(removedBugs, bug.BugId())
 		} else if _, found := processedBugs[bug.Id]; !found {
 			dbBugs = append(dbBugs, bug.ToDBType())
 			processedBugs[bug.Id] = struct{}{}
@@ -223,20 +231,20 @@ func processApiBugs(bugs []restAPIBug) {
 		slog.Int("version_bugs", res2.RowsAffected()),
 		slog.Int("package_bugs", res3.RowsAffected()))
 
-	if len(resolvedBugs) > 0 {
-		res1, err := database.DBCon.Model((*models.Bug)(nil)).WhereIn("id IN (?)", resolvedBugs).Delete()
+	if len(removedBugs) > 0 {
+		res1, err := database.DBCon.Model((*models.Bug)(nil)).WhereIn("id IN (?)", removedBugs).Delete()
 		if err != nil {
 			slog.Error("Failed to delete bugs", slog.Any("err", err))
 			return
 		}
 
-		res2, err := database.DBCon.Model((*models.PackageToBug)(nil)).WhereIn("bug_id IN (?)", resolvedBugs).Delete()
+		res2, err := database.DBCon.Model((*models.PackageToBug)(nil)).WhereIn("bug_id IN (?)", removedBugs).Delete()
 		if err != nil {
 			slog.Error("Failed to delete package bugs", slog.Any("err", err))
 			return
 		}
 
-		res3, err := database.DBCon.Model((*models.VersionToBug)(nil)).WhereIn("bug_id IN (?)", resolvedBugs).Delete()
+		res3, err := database.DBCon.Model((*models.VersionToBug)(nil)).WhereIn("bug_id IN (?)", removedBugs).Delete()
 		if err != nil {
 			slog.Error("Failed to delete version bugs", slog.Any("err", err))
 			return
